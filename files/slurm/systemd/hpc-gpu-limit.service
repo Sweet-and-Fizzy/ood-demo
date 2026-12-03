@@ -1,0 +1,10 @@
+[Unit]
+Description=Limit the hpc cluster's gpu QOS to one GPU per user
+After=slurmctld-hpc.service
+Wants=slurmctld-hpc.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/hpc-gpu-limit
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,11 @@
+[Unit]
+Description=Load the hpc cluster's accounts and QOS into slurmdbd
+After=slurmdbd.service
+Requires=slurmdbd.service
+Before=slurmctld-hpc.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/hpc-accounts
+[Install]
+WantedBy=multi-user.target

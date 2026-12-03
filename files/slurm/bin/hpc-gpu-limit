@@ -1,0 +1,15 @@
+#!/bin/bash
+# Limits the gpu QOS to one GPU per user, once the controller has registered
+# the gres/gpu TRES in the accounting database.
+set -euo pipefail
+export SLURM_CONF=/etc/slurm-hpc/slurm.conf
+
+for _ in $(seq 1 120); do
+  if sacctmgr -n -P show tres format=type,name 2>/dev/null | grep -qx 'gres|gpu'; then
+    sacctmgr -i modify qos gpu set MaxTRESPerUser=gres/gpu=1
+    exit 0
+  fi
+  sleep 1
+done
+echo "the controller never registered gres/gpu" >&2
+exit 1

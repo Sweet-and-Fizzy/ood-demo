@@ -1,0 +1,11 @@
+[Unit]
+Description=Create the hpc cluster's munge key and accounting database
+After=mariadb.service
+Requires=mariadb.service
+Before=munge.service slurmdbd.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/hpc-bootstrap
+[Install]
+WantedBy=multi-user.target

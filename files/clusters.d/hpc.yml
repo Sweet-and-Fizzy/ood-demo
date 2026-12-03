@@ -1,0 +1,9 @@
+v2:
+  metadata:
+    title: HPC Cluster
+  login:
+    host: localhost
+  job:
+    adapter: slurm
+    bin: /usr/bin
+    conf: /etc/slurm-hpc/slurm.conf
