@@ -1,4 +1,10 @@
 [Unit]
+# Kept out of multi-user.target's ordering: ondemand-dex starts after that
+# target, and shouldn't wait for the cluster's slower first-boot steps.
+DefaultDependencies=no
+After=sysinit.target
+Conflicts=shutdown.target
+Before=shutdown.target
 Description=Limit the hpc cluster's gpu QOS to one GPU per user
 After=slurmctld-hpc.service
 Wants=slurmctld-hpc.service

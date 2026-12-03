@@ -1,4 +1,10 @@
 [Unit]
+# Kept out of multi-user.target's ordering: ondemand-dex starts after that
+# target, and shouldn't wait for the cluster.
+DefaultDependencies=no
+After=sysinit.target
+Conflicts=shutdown.target
+Before=shutdown.target
 Description=Slurm node %i of the hpc cluster
 After=network.target munge.service slurmctld-hpc.service
 Requires=munge.service
