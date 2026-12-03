@@ -66,11 +66,12 @@ jobs:
           docker run --rm --detach --name ood_demo --privileged \
             -p 8080:8080 -h ood.demo ood-demo-slurm:test
 
-      - name: Wait for the portal and both nodes
+      - name: Wait for the portal, both nodes and the last first-boot step
         run: |
           for i in $(seq 1 60); do
             if curl -sf -o /dev/null http://localhost:8080 &&
-               [ "$(docker exec ood_demo sinfo -h -N -o '%N %t' 2>/dev/null | sort -u | tr '\n' ' ')" = 'hpc-c1 idle hpc-g1 idle ' ]; then
+               [ "$(docker exec ood_demo sinfo -h -N -o '%N %t' 2>/dev/null | sort -u | tr '\n' ' ')" = 'hpc-c1 idle hpc-g1 idle ' ] &&
+               [ "$(docker exec ood_demo systemctl is-active hpc-gpu-limit)" = active ]; then
               echo "Up after ~$((i * 5)) seconds"
               exit 0
             fi
