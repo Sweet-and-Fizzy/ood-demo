@@ -1,0 +1,26 @@
+[Unit]
+# Kept out of multi-user.target's ordering: ondemand-dex starts after that
+# target, and shouldn't wait for the cluster.
+DefaultDependencies=no
+After=sysinit.target
+Conflicts=shutdown.target
+Before=shutdown.target
+Description=Slurm node %i of the hpc cluster
+After=network.target munge.service slurmctld-hpc.service
+Requires=munge.service
+StartLimitIntervalSec=180
+StartLimitBurst=30
+[Service]
+# Retry until the controller, or the other node's slurmd, is ready.
+Restart=on-failure
+RestartSec=3
+Type=simple
+RuntimeDirectory=slurm-hpc
+RuntimeDirectoryPreserve=yes
+ExecStart=/usr/sbin/slurmd -D -s -f /etc/slurm-hpc/slurm.conf -N %i
+KillMode=process
+LimitNOFILE=131072
+LimitMEMLOCK=infinity
+LimitSTACK=infinity
+[Install]
+WantedBy=multi-user.target

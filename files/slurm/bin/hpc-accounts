@@ -1,0 +1,39 @@
+#!/bin/bash
+# First boot only: the hpc cluster's accounting, before the controller starts,
+# since its partitions name the debug and gpu QOS. Two accounts, three QOS and
+# two users, one of them in both accounts. hpc-gpu-limit adds the gpu QOS's
+# GPU limit once the controller has registered the gres/gpu TRES.
+set -euo pipefail
+export SLURM_CONF=/etc/slurm-hpc/slurm.conf
+
+done=/var/lib/hpc-accounts.done
+[ -e "$done" ] && exit 0
+
+ready=
+for _ in $(seq 1 60); do
+  if sacctmgr -n show cluster >/dev/null 2>&1; then ready=1; break; fi
+  sleep 1
+done
+if [ -z "$ready" ]; then
+  echo "slurmdbd never answered" >&2
+  exit 1
+fi
+
+# Each step tolerates an earlier, partial run of this script.
+
+sacctmgr -i add cluster hpc || true
+sacctmgr -i modify qos normal set MaxWall=2-00:00:00 MaxTRESPerUser=cpu=6
+sacctmgr -i add qos debug Priority=100 MaxWall=01:00:00 || true
+sacctmgr -i add qos gpu Priority=10 MaxWall=1-00:00:00 || true
+sacctmgr -i add account pas1234 Description="shared imaging lab" Organization=biology Cluster=hpc || true
+sacctmgr -i add account pzs0714 Description="cell growth modelling" Organization=biology Cluster=hpc || true
+sacctmgr -i add user jesse Account=pzs0714,pas1234 DefaultAccount=pzs0714 Cluster=hpc || true
+sacctmgr -i add user whimb Account=pas1234 DefaultAccount=pas1234 Cluster=hpc || true
+sacctmgr -i modify user where name=jesse,whimb set QOS=debug,gpu,normal DefaultQOS=normal
+
+if ! sacctmgr -n -P show assoc where user=jesse format=account | grep -qx pzs0714 ||
+   ! sacctmgr -n -P show assoc where user=whimb format=account | grep -qx pas1234; then
+  echo "the accounts did not load" >&2
+  exit 1
+fi
+touch "$done"

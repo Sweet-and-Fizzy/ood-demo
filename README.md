@@ -50,6 +50,24 @@ Once the container is started, it will be accessible at `http://localhost:8080`.
 
 A user has already been created, simply login as `jesse@localhost` with the password `owens`.
 
+## The Slurm cluster
+
+The image includes a small Slurm cluster, `hpc`, with accounting, so the portal's job, account, queue and cluster pages, and anything built on Open OnDemand's Slurm adapter, have a real scheduler to talk to. `localhost` stays as well, for the bundled interactive apps.
+
+| | |
+|---|---|
+| Nodes | `hpc-c1` (4 CPUs) and `hpc-g1` (4 CPUs and two stand-in A100 GPUs), both in the container |
+| Partitions | `cpu` (default, up to 2 days), `gpu` (up to 1 day, QOS `gpu`) and `debug` (up to 1 hour, QOS `debug`) |
+| QOS | `normal` (6 CPUs per user), `debug` and `gpu` (1 GPU per user) |
+| Accounts | `pzs0714` and `pas1234` |
+| Users | `jesse` in both accounts, and `whimb` in `pas1234` |
+
+`sinfo`, `sbatch`, `squeue`, `sacct` and `sacctmgr` work as usual inside the container, for example `docker exec -u jesse -w /home/jesse ood_demo sbatch -A pzs0714 --wrap hostname`. The cluster's configuration is in `/etc/slurm-hpc/`, and `/etc/slurm/slurm.conf` points to it.
+
+The munge key and the accounting database's password are made when the container first starts, so the image holds no secrets. The cluster needs `--privileged`, for its stand-in GPU devices and for systemd. Its services are `mariadb`, `hpc-bootstrap`, `munge`, `slurmdbd`, `hpc-accounts`, `slurmctld-hpc`, `hpc-gpu-limit` and `slurmd-hpc@hpc-c1` and `@hpc-g1`; `journalctl -u <service>` inside the container shows why one failed.
+
+Build with `--build-arg SLURM=false` to leave the cluster out, and with `--build-arg OOD_RELEASE=latest` to use Open OnDemand's nightly builds instead of 4.2.
+
 ## Troubleshooting
 
 **The terminal shows nothing after `docker run`.** This is expected. The container

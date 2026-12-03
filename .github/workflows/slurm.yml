@@ -1,0 +1,204 @@
+name: Slurm cluster
+
+# Builds the image with its hpc Slurm cluster for an Open OnDemand release and
+# for the nightly builds, on amd64 and arm64, boots it, and checks the portal
+# and the cluster: every service up, both nodes idle, accounting and QOS
+# loaded, and a CPU job and a GPU job that run and show in sacct.
+#
+# Where the repository variable PUBLISH_SLURM_IMAGE is "true", images that
+# pass are published to the GitHub container registry as
+# ood-demo-slurm:<tag> and ood-demo-slurm:<tag>-<date>, for both
+# architectures.
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  test:
+    name: Test (${{ matrix.tag }}, ${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        tag: ['4.2', nightly]
+        arch: [amd64, arm64]
+        include:
+          - tag: '4.2'
+            release: '4.2'
+          - tag: nightly
+            release: latest
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build the image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: ood-demo-slurm:test
+          build-args: OOD_RELEASE=${{ matrix.release }}
+          cache-from: type=gha,scope=${{ matrix.tag }}-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.tag }}-${{ matrix.arch }}
+
+      - name: Start the container
+        run: |
+          docker run --rm --detach --name ood_demo --privileged \
+            -p 8080:8080 -h ood.demo ood-demo-slurm:test
+
+      - name: Wait for the portal and both nodes
+        run: |
+          for i in $(seq 1 60); do
+            if curl -sf -o /dev/null http://localhost:8080 &&
+               [ "$(docker exec ood_demo sinfo -h -N -o '%N %t' 2>/dev/null | sort -u | tr '\n' ' ')" = 'hpc-c1 idle hpc-g1 idle ' ]; then
+              echo "Up after ~$((i * 5)) seconds"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "The portal or the hpc cluster never came up" >&2
+          exit 1
+
+      - name: Check every service, accounting and QOS
+        run: |
+          x() { docker exec ood_demo "$@"; }
+          x rpm -q ondemand slurm
+          x slurmctld -V
+          for unit in mariadb hpc-bootstrap munge slurmdbd hpc-accounts slurmctld-hpc hpc-gpu-limit \
+                      slurmd-hpc@hpc-c1 slurmd-hpc@hpc-g1 httpd ondemand-dex; do
+            state=$(x systemctl is-active "$unit" || true)
+            echo "$unit: $state"
+            [ "$state" = active ]
+          done
+          x sinfo -h -o '%P' | sort | tr '\n' ' ' | grep -q 'cpu\* debug gpu'
+          x sinfo -h -p gpu -o '%G' | grep -q 'gpu:a100:2'
+          x scontrol show partition gpu | grep -q 'QoS=gpu'
+          x sacctmgr -n -P show assoc where user=jesse format=account | sort | tr '\n' ' ' | grep -q 'pas1234 pzs0714'
+          x sacctmgr -n -P show qos format=name | sort | tr '\n' ' ' | grep -q 'debug gpu normal'
+          x sacctmgr -n -P show qos gpu format=MaxTRESPU | grep -q 'gres/gpu=1'
+
+      - name: Run a CPU job as jesse and a GPU job as whimb
+        run: |
+          run() { docker exec -u "$1" -w "/home/$1" ood_demo "${@:2}"; }
+          cpu=$(run jesse sbatch --parsable -A pzs0714 -p debug -t 2 --wrap 'echo hello')
+          gpu=$(run whimb sbatch --parsable -A pas1234 -p gpu --gres=gpu:1 -t 2 --wrap 'echo gpu')
+          echo "Submitted $cpu and $gpu"
+          for _ in $(seq 1 30); do
+            states=$(docker exec ood_demo sacct -n -X -P -j "$cpu,$gpu" -o State | sort -u | tr '\n' ' ')
+            echo "States: ${states:-unknown}"
+            [ "$states" = 'COMPLETED ' ] && break
+            sleep 2
+          done
+          docker exec ood_demo sacct -n -X -P -j "$cpu,$gpu" -o JobID,User,Account,Partition,State,ExitCode,AllocTRES
+          [ "$states" = 'COMPLETED ' ]
+          docker exec ood_demo sacct -n -X -P -j "$gpu" -o AllocTRES | grep -q 'gres/gpu=1'
+
+      - name: Show service status on failure
+        if: failure()
+        run: |
+          docker exec ood_demo systemctl --failed || true
+          docker exec ood_demo journalctl -u hpc-bootstrap -u hpc-accounts -u hpc-gpu-limit -u slurmdbd \
+            -u slurmctld-hpc -u 'slurmd-hpc@*' -u munge -u mariadb --no-pager | tail -150 || true
+          docker logs ood_demo || true
+
+      - name: Stop the container
+        if: always()
+        run: docker stop ood_demo || true
+
+  publish:
+    name: Publish (${{ matrix.tag }}, ${{ matrix.arch }})
+    needs: test
+    if: github.event_name != 'pull_request' && vars.PUBLISH_SLURM_IMAGE == 'true'
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        tag: ['4.2', nightly]
+        arch: [amd64, arm64]
+        include:
+          - tag: '4.2'
+            release: '4.2'
+          - tag: nightly
+            release: latest
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to the GitHub container registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Name the image
+        id: name
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ood-demo-slurm" >> "$GITHUB_OUTPUT"
+
+      # The same build as the test, from its cache.
+      - name: Build and push this architecture
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.name.outputs.image }}:${{ matrix.tag }}-${{ matrix.arch }}
+          build-args: OOD_RELEASE=${{ matrix.release }}
+          cache-from: type=gha,scope=${{ matrix.tag }}-${{ matrix.arch }}
+
+  manifest:
+    name: Combine architectures (${{ matrix.tag }})
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        tag: ['4.2', nightly]
+    steps:
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to the GitHub container registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Tag the multi-architecture image, and a dated copy that never moves
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ood-demo-slurm"
+          tag='${{ matrix.tag }}'
+          docker buildx imagetools create \
+            -t "$image:$tag" -t "$image:$tag-$(date -u +%Y%m%d)" \
+            "$image:$tag-amd64" "$image:$tag-arm64"
